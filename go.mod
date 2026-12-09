@@ -3,12 +3,12 @@ module cloudeng.io/aws
 go 1.27.0
 
 require (
-	cloudeng.io/algo v0.0.0-20261208174814-4989a46446af
-	cloudeng.io/cicd v0.0.0-20261209042949-c0f7249fdd54
-	cloudeng.io/cmdutil v0.0.0-20261208174814-4989a46446af
+	cloudeng.io/algo v0.0.0-20261209042949-c0f7249fdd54
+	cloudeng.io/cicd v0.0.0-20261209054914-7a5e8300b957
+	cloudeng.io/cmdutil v0.0.0-20261209054914-7a5e8300b957
 	cloudeng.io/errors v0.0.14-0.20260312171538-61fcde6ce278
-	cloudeng.io/file v0.0.0-20261208174814-4989a46446af
-	cloudeng.io/logging v0.0.0-20261208174814-4989a46446af
+	cloudeng.io/file v0.0.0-20261209042949-c0f7249fdd54
+	cloudeng.io/logging v0.0.0-20261209042949-c0f7249fdd54
 	cloudeng.io/path v0.0.10-0.20260312171538-61fcde6ce278
 	cloudeng.io/sync v0.0.12-0.20260804222138-e9281ed260ba
 	cloudeng.io/text v0.0.16-0.20260624171915-da98fe9dec2b
@@ -31,9 +31,9 @@ require (
 )
 
 require (
-	cloudeng.io/os v0.0.0-20261208174814-4989a46446af // indirect
-	cloudeng.io/sys v0.0.0-20261208174814-4989a46446af // indirect
-	cloudeng.io/types v0.0.0-20261208174814-4989a46446af // indirect
+	cloudeng.io/os v0.0.0-20261209042949-c0f7249fdd54 // indirect
+	cloudeng.io/sys v0.0.0-20261209042949-c0f7249fdd54 // indirect
+	cloudeng.io/types v0.0.0-20261209042949-c0f7249fdd54 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.30 // indirect
