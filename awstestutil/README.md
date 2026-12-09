@@ -148,10 +148,11 @@ type Service string
 ### Constants
 ### S3, SecretsManager, SES
 ```go
-S3 Service = Service(localstack.S3)
-SecretsManager Service = Service(localstack.SecretsManager)
-SES Service = Service(localstack.SES)
-
+const (
+	S3             Service = Service(localstack.S3)
+	SecretsManager Service = Service(localstack.SecretsManager)
+	SES            Service = Service(localstack.SES)
+)
 ```
 
 
