@@ -14,6 +14,7 @@ import (
 	"cloudeng.io/errors"
 	"cloudeng.io/file"
 	"cloudeng.io/file/filewalk"
+	"cloudeng.io/file/objstore"
 	"cloudeng.io/path/cloudpath"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -31,6 +32,7 @@ type options struct {
 	scanSize          int
 	prefetch          int
 	conditionalDelete bool
+	locker            objstore.Locker
 }
 
 // WithS3Options wraps s3.Options for use when creating an s3.Client.
@@ -87,6 +89,16 @@ func WithDelimiter(d byte) Option {
 func WithConditionalDelete(enabled bool) Option {
 	return func(o *options) {
 		o.conditionalDelete = enabled
+	}
+}
+
+// WithStoreLocker specifies a distributed lock manager for Store. It is used
+// to serialize mutations only when conditional deletes are disabled, in
+// which case Store reports objstore.ScopeGlobal provided that every client
+// of the bucket uses the same Locker.
+func WithStoreLocker(l objstore.Locker) Option {
+	return func(o *options) {
+		o.locker = l
 	}
 }
 

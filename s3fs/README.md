@@ -139,6 +139,15 @@ invocation for operations such as DeleteAll which may require iterating over
 a range of objects.
 
 
+```go
+func WithStoreLocker(l objstore.Locker) Option
+```
+WithStoreLocker specifies a distributed lock manager for Store. It is
+used to serialize mutations only when conditional deletes are disabled,
+in which case Store reports objstore.ScopeGlobal provided that every client
+of the bucket uses the same Locker.
+
+
 
 
 ### Type Store
@@ -149,27 +158,33 @@ type Store struct {
 ```
 Store is an objstore.Store and objstore.Lister backed by an S3 bucket
 and optional key prefix. Conditional writes use S3's PutObject If-Match
-/ If-None-Match against the object's ETag. When conditional deletes are
-enabled (the default), Take uses DeleteObject with If-Match and Store
-reports objstore.ScopeGlobal; otherwise mutations are serialized in-process
-and Store reports objstore.ScopeProcess.
+/ If-None-Match against the object's ETag. When conditional deletes
+are enabled (the default), Take uses DeleteObject with If-Match and
+Store reports objstore.ScopeGlobal; otherwise mutations are serialized
+in-process and Store reports objstore.ScopeProcess, unless WithStoreLocker
+is used in which case a distributed lock is also held and Store reports
+objstore.ScopeGlobal if every client uses the same Locker.
 
 ### Functions
 
 ```go
 func NewStore(cfg aws.Config, bucket, prefix string, opts ...Option) *Store
 ```
-NewStore creates a new Store backed by bucket and prefix in S3. If prefix is
-non-empty, a trailing '/' is ensured so keys are stored below prefix.
+NewStore creates a new Store backed by bucket and prefix in S3. If prefix
+is non-empty, a trailing '/' is ensured so keys are stored below prefix.
+cfg is not used if WithS3Client is specified, and WithScanSize is clamped to
+the range 1 to 1000.
 
 
 
 ### Methods
 
 ```go
-func (s *Store) Delete(ctx context.Context, key string, ifMatch objstore.Version) error
+func (s *Store) Delete(ctx context.Context, key string, ifMatch objstore.Version) (err error)
 ```
-Delete implements objstore.Store.
+Delete implements objstore.Store. Without ifMatch the existence check and
+the delete are separate requests, so a concurrent Delete may be reported as
+a success.
 
 
 ```go
@@ -185,7 +200,7 @@ List implements objstore.Lister.
 
 
 ```go
-func (s *Store) Put(ctx context.Context, key string, data []byte, opts objstore.PutOptions) (objstore.Version, error)
+func (s *Store) Put(ctx context.Context, key string, data []byte, opts objstore.PutOptions) (ver objstore.Version, err error)
 ```
 Put implements objstore.Store.
 
@@ -197,7 +212,7 @@ Scope implements objstore.Store.
 
 
 ```go
-func (s *Store) Take(ctx context.Context, key string) ([]byte, error)
+func (s *Store) Take(ctx context.Context, key string) (taken []byte, err error)
 ```
 Take implements objstore.Store.
 

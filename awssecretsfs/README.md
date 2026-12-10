@@ -7,6 +7,17 @@ import cloudeng.io/aws/awssecretsfs
 Package awssecrets provides an implementation of fs.ReadFileFS that reads
 secrets from the AWS secretsmanager.
 
+## Variables
+### ErrSecretTooLarge
+```go
+ErrSecretTooLarge = errors.New("secret exceeds the 65536 byte Secrets Manager limit")
+
+```
+ErrSecretTooLarge is returned by Store.Put when the data, with the store's
+one byte encoding header, exceeds the Secrets Manager limit.
+
+
+
 ## Types
 ### Type Client
 ```go
@@ -18,6 +29,7 @@ type Client interface {
 	PutSecretValue(ctx context.Context, params *secretsmanager.PutSecretValueInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.PutSecretValueOutput, error)
 	CreateSecret(ctx context.Context, params *secretsmanager.CreateSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.CreateSecretOutput, error)
 	DescribeSecret(ctx context.Context, params *secretsmanager.DescribeSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.DescribeSecretOutput, error)
+	RestoreSecret(ctx context.Context, params *secretsmanager.RestoreSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.RestoreSecretOutput, error)
 }
 ```
 Client represents the set of AWS Secrets service methods used by
@@ -48,8 +60,8 @@ WithAllowUpdates specifies whether writes to existing secrets are allowed.
 func WithRecoveryDelay(days int64) Option
 ```
 WithRecoveryDelay specifies the number of days to retain a secret after
-deletion. Set to 0 for immediate deletion without recovery, the default is 7
-days.
+deletion. Set to 0 for immediate deletion without recovery. The default is 7
+days for the filesystem and 0 for Store.
 
 
 ```go
@@ -73,6 +85,15 @@ WithSingleFlight specifies whether to use singleflight to suppress duplicate
 Read calls to secretsmanager for the same secret.
 
 
+```go
+func WithStoreLocker(l objstore.Locker) Option
+```
+WithStoreLocker specifies a distributed lock manager for Store, which then
+holds a lock on each secret for the duration of every Put, Delete and Take,
+and reports objstore.ScopeGlobal. All clients of the secrets must use the
+same Locker, which is not used by the filesystem.
+
+
 
 
 ### Type Store
@@ -84,8 +105,13 @@ type Store struct {
 Store is an objstore.Store and objstore.Lister backed by AWS Secrets
 Manager. Because Secrets Manager does not support native compare-and-swap
 across independent operations, Store serializes operations per key using
-in-process lock stripes, derives versions from object contents, and reports
-objstore.ScopeProcess.
+in-process locks and derives versions from object contents. It reports
+objstore.ScopeProcess unless WithStoreLocker is used, in which case it also
+takes a distributed lock for each mutation and reports objstore.ScopeGlobal,
+provided that every client of the secrets uses a Store with the same
+locking. Keys, and the prefix, may only contain the characters that Secrets
+Manager allows in names (letters, digits and "/_+=.@-"), and values are
+limited to 65535 bytes.
 
 ### Functions
 
@@ -95,14 +121,16 @@ func NewStore(cfg aws.Config, prefix string, opts ...Option) *Store
 NewStore creates a new Store backed by AWS Secrets Manager. If prefix is
 non-empty, keys are stored under "<prefix>/<key>". By default, Store sets
 the deletion recovery window to 0 (immediate deletion without recovery) so
-Delete and Take take effect immediately; use WithRecoveryDelay to override.
+Delete and Take take effect immediately; use WithRecoveryDelay to override,
+in which case a Put to a key that is awaiting deletion restores it first.
+cfg is not used if WithSecretsClient is specified.
 
 
 
 ### Methods
 
 ```go
-func (s *Store) Delete(ctx context.Context, key string, ifMatch objstore.Version) error
+func (s *Store) Delete(ctx context.Context, key string, ifMatch objstore.Version) (err error)
 ```
 Delete implements objstore.Store.
 
@@ -120,7 +148,7 @@ List implements objstore.Lister.
 
 
 ```go
-func (s *Store) Put(ctx context.Context, key string, data []byte, opts objstore.PutOptions) (objstore.Version, error)
+func (s *Store) Put(ctx context.Context, key string, data []byte, opts objstore.PutOptions) (ver objstore.Version, err error)
 ```
 Put implements objstore.Store.
 
@@ -132,7 +160,7 @@ Scope implements objstore.Store.
 
 
 ```go
-func (s *Store) Take(ctx context.Context, key string) ([]byte, error)
+func (s *Store) Take(ctx context.Context, key string) (data []byte, err error)
 ```
 Take implements objstore.Store.
 

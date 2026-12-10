@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/md5" //nolint:gosec // ETag is MD5 in S3.
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"cloudeng.io/aws/awstestutil"
 	"cloudeng.io/aws/s3fs"
@@ -205,6 +207,142 @@ func TestStore(t *testing.T) {
 		}
 		objstoretest.Run(t, newStore(s3fs.WithConditionalDelete(false)))
 	})
+}
+
+// failingClient fails ListObjectsV2 after the first page.
+type failingClient struct {
+	*mockS3Client
+	errList error
+	pages   int
+}
+
+func (f *failingClient) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	f.pages++
+	if f.pages > 1 {
+		return nil, f.errList
+	}
+	return f.mockS3Client.ListObjectsV2(ctx, in, opts...)
+}
+
+func TestStoreListError(t *testing.T) {
+	ctx := t.Context()
+	boom := errors.New("boom")
+	client := &failingClient{mockS3Client: newMockS3Client(), errList: boom}
+	s := s3fs.NewStore(aws.Config{}, "b", "p", s3fs.WithS3Client(client), s3fs.WithScanSize(1))
+	for _, k := range []string{"a", "b", "c"} {
+		if _, err := s.Put(ctx, k, []byte(k), objstore.PutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var keys []string
+	var gotErr error
+	for k, err := range s.List(ctx, "") {
+		if err != nil {
+			gotErr = err
+			break
+		}
+		keys = append(keys, k)
+	}
+	if !errors.Is(gotErr, boom) || !strings.Contains(gotErr.Error(), "List") {
+		t.Errorf("got %v, want a wrapped boom from List", gotErr)
+	}
+	if got, want := keys, []string{"a"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestStoreScanSizeClamped(t *testing.T) {
+	ctx := t.Context()
+	for _, size := range []int{-5, 0, 1, 5000} {
+		s := s3fs.NewStore(aws.Config{}, "b", "p", s3fs.WithS3Client(newMockS3Client()), s3fs.WithScanSize(size))
+		for _, k := range []string{"a", "b"} {
+			if _, err := s.Put(ctx, k, []byte(k), objstore.PutOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n := 0
+		for _, err := range s.List(ctx, "") {
+			if err != nil {
+				t.Fatalf("size %v: %v", size, err)
+			}
+			n++
+		}
+		if n != 2 {
+			t.Errorf("size %v: got %v keys, want 2", size, n)
+		}
+	}
+}
+
+func TestStoreTakeContention(t *testing.T) {
+	for _, conditional := range []bool{true, false} {
+		ctx := t.Context()
+		s := s3fs.NewStore(aws.Config{}, "b", "p", s3fs.WithS3Client(newMockS3Client()), s3fs.WithConditionalDelete(conditional))
+		if _, err := s.Put(ctx, "k", []byte("v"), objstore.PutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var won atomic.Int64
+		for range 16 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := s.Take(ctx, "k"); err == nil {
+					won.Add(1)
+				} else if !errors.Is(err, objstore.ErrNotExist) {
+					t.Errorf("conditional=%v: %v", conditional, err)
+				}
+			}()
+		}
+		wg.Wait()
+		if got := won.Load(); got != 1 {
+			t.Errorf("conditional=%v: %v Takes succeeded, want 1", conditional, got)
+		}
+	}
+}
+
+func TestStoreDistributedLocker(t *testing.T) {
+	ctx := t.Context()
+	client := newMockS3Client()
+	locker := objstore.NewLeaseLocker(objstore.NewMemory(), "locks/", time.Minute,
+		objstore.WithLeasePollInterval(2*time.Millisecond))
+	newStore := func(opts ...s3fs.Option) *s3fs.Store {
+		o := append([]s3fs.Option{s3fs.WithS3Client(client), s3fs.WithStoreLocker(locker)}, opts...)
+		return s3fs.NewStore(aws.Config{}, "b", "p", o...)
+	}
+	if got, want := newStore(s3fs.WithConditionalDelete(false)).Scope(), objstore.ScopeGlobal; got != want {
+		t.Errorf("Scope() = %v, want %v", got, want)
+	}
+	a, b := newStore(s3fs.WithConditionalDelete(false)), newStore(s3fs.WithConditionalDelete(false))
+	if _, err := a.Put(ctx, "k", []byte("v"), objstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var won atomic.Int64
+	for i := range 8 {
+		wg.Add(1)
+		s := []*s3fs.Store{a, b}[i%2]
+		go func() {
+			defer wg.Done()
+			if _, err := s.Take(ctx, "k"); err == nil {
+				won.Add(1)
+			} else if !errors.Is(err, objstore.ErrNotExist) {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := won.Load(); got != 1 {
+		t.Errorf("%v Takes succeeded, want 1", got)
+	}
+}
+
+func TestStoreLockContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s := s3fs.NewStore(aws.Config{}, "b", "p", s3fs.WithS3Client(newMockS3Client()), s3fs.WithConditionalDelete(false))
+	if _, err := s.Put(ctx, "k", nil, objstore.PutOptions{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, want Canceled", err)
+	}
 }
 
 func TestStoreLocalstack(t *testing.T) {
