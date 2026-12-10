@@ -3,15 +3,15 @@ module cloudeng.io/aws
 go 1.27.0
 
 require (
-	cloudeng.io/algo v0.0.0-20261210203704-21556aa4465e
-	cloudeng.io/cicd v0.0.0-20261209054914-7a5e8300b957
-	cloudeng.io/cmdutil v0.0.0-20261209054914-7a5e8300b957
-	cloudeng.io/errors v0.0.14-0.20260312171538-61fcde6ce278
-	cloudeng.io/file v0.0.0-20261209042949-c0f7249fdd54
-	cloudeng.io/logging v0.0.0-20261209042949-c0f7249fdd54
-	cloudeng.io/path v0.0.10-0.20260312171538-61fcde6ce278
-	cloudeng.io/sync v0.0.12-0.20260804222138-e9281ed260ba
-	cloudeng.io/text v0.0.16-0.20260624171915-da98fe9dec2b
+	cloudeng.io/algo v0.0.0-20261210230930-795a3232599c
+	cloudeng.io/cicd v0.0.0-20261210230930-795a3232599c
+	cloudeng.io/cmdutil v0.0.0-20261210230930-795a3232599c
+	cloudeng.io/errors v0.0.14-0.20261210230930-795a3232599c
+	cloudeng.io/file v0.0.0-20261210230930-795a3232599c
+	cloudeng.io/logging v0.0.0-20261210230930-795a3232599c
+	cloudeng.io/path v0.0.10-0.20261210230930-795a3232599c
+	cloudeng.io/sync v0.0.13-0.20261210230930-795a3232599c
+	cloudeng.io/text v0.0.16-0.20261210230930-795a3232599c
 	github.com/alexbacchin/ssm-session-client v1.3.1
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
