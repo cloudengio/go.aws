@@ -25,11 +25,12 @@ import (
 type Option func(o *options)
 
 type options struct {
-	delimiter byte
-	s3options s3.Options
-	client    Client
-	scanSize  int
-	prefetch  int
+	delimiter         byte
+	s3options         s3.Options
+	client            Client
+	scanSize          int
+	prefetch          int
+	conditionalDelete bool
 }
 
 // WithS3Options wraps s3.Options for use when creating an s3.Client.
@@ -79,6 +80,16 @@ func WithDelimiter(d byte) Option {
 	}
 }
 
+// WithConditionalDelete configures whether Store uses S3 conditional delete
+// (DeleteObject with IfMatch). It defaults to true; set to false for S3
+// endpoints that do not support conditional deletes, which causes Store to
+// serialize mutations in-process and report objstore.ScopeProcess.
+func WithConditionalDelete(enabled bool) Option {
+	return func(o *options) {
+		o.conditionalDelete = enabled
+	}
+}
+
 type T struct {
 	client  Client
 	options options
@@ -90,12 +101,13 @@ func New(cfg aws.Config, options ...Option) filewalk.FS {
 }
 
 // NewS3FS creates a new instance of filewalk.FS and
-// file.ObjectFS backed by S3.
+// objstore.ObjectFS backed by S3.
 func NewS3FS(cfg aws.Config, options ...Option) *T {
 	s3fs := &T{}
 	s3fs.options.delimiter = '/'
 	s3fs.options.scanSize = 1000
 	s3fs.options.prefetch = DefaultPrefetch
+	s3fs.options.conditionalDelete = true
 	for _, fn := range options {
 		fn(&s3fs.options)
 	}

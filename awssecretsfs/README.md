@@ -12,6 +12,7 @@ secrets from the AWS secretsmanager.
 ```go
 type Client interface {
 	ListSecretVersionIds(ctx context.Context, params *secretsmanager.ListSecretVersionIdsInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.ListSecretVersionIdsOutput, error)
+	ListSecrets(ctx context.Context, params *secretsmanager.ListSecretsInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.ListSecretsOutput, error)
 	GetSecretValue(ctx context.Context, params *secretsmanager.GetSecretValueInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error)
 	DeleteSecret(ctx context.Context, params *secretsmanager.DeleteSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.DeleteSecretOutput, error)
 	PutSecretValue(ctx context.Context, params *secretsmanager.PutSecretValueInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.PutSecretValueOutput, error)
@@ -70,6 +71,70 @@ func WithSingleFlight(enabled bool) Option
 ```
 WithSingleFlight specifies whether to use singleflight to suppress duplicate
 Read calls to secretsmanager for the same secret.
+
+
+
+
+### Type Store
+```go
+type Store struct {
+	// contains filtered or unexported fields
+}
+```
+Store is an objstore.Store and objstore.Lister backed by AWS Secrets
+Manager. Because Secrets Manager does not support native compare-and-swap
+across independent operations, Store serializes operations per key using
+in-process lock stripes, derives versions from object contents, and reports
+objstore.ScopeProcess.
+
+### Functions
+
+```go
+func NewStore(cfg aws.Config, prefix string, opts ...Option) *Store
+```
+NewStore creates a new Store backed by AWS Secrets Manager. If prefix is
+non-empty, keys are stored under "<prefix>/<key>". By default, Store sets
+the deletion recovery window to 0 (immediate deletion without recovery) so
+Delete and Take take effect immediately; use WithRecoveryDelay to override.
+
+
+
+### Methods
+
+```go
+func (s *Store) Delete(ctx context.Context, key string, ifMatch objstore.Version) error
+```
+Delete implements objstore.Store.
+
+
+```go
+func (s *Store) Get(ctx context.Context, key string) ([]byte, objstore.Version, error)
+```
+Get implements objstore.Store.
+
+
+```go
+func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error]
+```
+List implements objstore.Lister.
+
+
+```go
+func (s *Store) Put(ctx context.Context, key string, data []byte, opts objstore.PutOptions) (objstore.Version, error)
+```
+Put implements objstore.Store.
+
+
+```go
+func (s *Store) Scope() objstore.Scope
+```
+Scope implements objstore.Store.
+
+
+```go
+func (s *Store) Take(ctx context.Context, key string) ([]byte, error)
+```
+Take implements objstore.Store.
 
 
 

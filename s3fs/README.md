@@ -94,6 +94,15 @@ Option represents an option to New.
 ### Functions
 
 ```go
+func WithConditionalDelete(enabled bool) Option
+```
+WithConditionalDelete configures whether Store uses S3 conditional delete
+(DeleteObject with IfMatch). It defaults to true; set to false for S3
+endpoints that do not support conditional deletes, which causes Store to
+serialize mutations in-process and report objstore.ScopeProcess.
+
+
+```go
 func WithDelimiter(d byte) Option
 ```
 WithDelimiter sets the delimiter to use when listing objects, the default is
@@ -132,6 +141,69 @@ a range of objects.
 
 
 
+### Type Store
+```go
+type Store struct {
+	// contains filtered or unexported fields
+}
+```
+Store is an objstore.Store and objstore.Lister backed by an S3 bucket
+and optional key prefix. Conditional writes use S3's PutObject If-Match
+/ If-None-Match against the object's ETag. When conditional deletes are
+enabled (the default), Take uses DeleteObject with If-Match and Store
+reports objstore.ScopeGlobal; otherwise mutations are serialized in-process
+and Store reports objstore.ScopeProcess.
+
+### Functions
+
+```go
+func NewStore(cfg aws.Config, bucket, prefix string, opts ...Option) *Store
+```
+NewStore creates a new Store backed by bucket and prefix in S3. If prefix is
+non-empty, a trailing '/' is ensured so keys are stored below prefix.
+
+
+
+### Methods
+
+```go
+func (s *Store) Delete(ctx context.Context, key string, ifMatch objstore.Version) error
+```
+Delete implements objstore.Store.
+
+
+```go
+func (s *Store) Get(ctx context.Context, key string) ([]byte, objstore.Version, error)
+```
+Get implements objstore.Store.
+
+
+```go
+func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error]
+```
+List implements objstore.Lister.
+
+
+```go
+func (s *Store) Put(ctx context.Context, key string, data []byte, opts objstore.PutOptions) (objstore.Version, error)
+```
+Put implements objstore.Store.
+
+
+```go
+func (s *Store) Scope() objstore.Scope
+```
+Scope implements objstore.Store.
+
+
+```go
+func (s *Store) Take(ctx context.Context, key string) ([]byte, error)
+```
+Take implements objstore.Store.
+
+
+
+
 ### Type T
 ```go
 type T struct {
@@ -144,8 +216,8 @@ type T struct {
 ```go
 func NewS3FS(cfg aws.Config, options ...Option) *T
 ```
-NewS3FS creates a new instance of filewalk.FS and file.ObjectFS backed by
-S3.
+NewS3FS creates a new instance of filewalk.FS and objstore.ObjectFS backed
+by S3.
 
 
 
