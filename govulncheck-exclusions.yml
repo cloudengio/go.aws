@@ -6,4 +6,6 @@ ignore:
   - id: GO-2026-5668
   - id: GO-2026-5746
   - id: GO-2026-5617
+  - id: GO-2026-7067
+    why: we don't use Swarm overlay networks (github.com/docker/docker is only used via gnomock in awstestutil) and there is no fix available
 
