@@ -16,7 +16,6 @@ import (
 
 	"cloudeng.io/aws/awsutil"
 	"cloudeng.io/file"
-	"cloudeng.io/file/objstore"
 	"cloudeng.io/sync/ctxsync"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -33,7 +32,6 @@ type options struct {
 	allowNew            bool
 	allowUpdates        bool
 	singleFlight        bool
-	locker              objstore.Locker
 }
 
 // WithSecretsOptions wraps secretsmanager.Options for use when creating an s3.Client.
@@ -46,21 +44,10 @@ func WithSecretsOptions(opts ...func(*secretsmanager.Options)) Option {
 }
 
 // WithRecoveryDelay specifies the number of days to retain a secret after deletion.
-// Set to 0 for immediate deletion without recovery. The default is 7 days for
-// the filesystem and 0 for Store.
+// Set to 0 for immediate deletion without recovery. The default is 7 days.
 func WithRecoveryDelay(days int64) Option {
 	return func(o *options) {
 		o.recoveryDelayInDays = days
-	}
-}
-
-// WithStoreLocker specifies a distributed lock manager for Store, which then
-// holds a lock on each secret for the duration of every Put, Delete and
-// Take, and reports objstore.ScopeGlobal. All clients of the secrets must use
-// the same Locker, which is not used by the filesystem.
-func WithStoreLocker(l objstore.Locker) Option {
-	return func(o *options) {
-		o.locker = l
 	}
 }
 

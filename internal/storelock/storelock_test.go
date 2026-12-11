@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"cloudeng.io/algo/ratecontrol"
 	"cloudeng.io/aws/internal/storelock"
 	"cloudeng.io/file/objstore"
 )
@@ -63,7 +64,7 @@ func (r *recordingLocker) Lock(ctx context.Context, key string) (func(context.Co
 
 func newRecorder() *recordingLocker {
 	return &recordingLocker{Locker: objstore.NewLeaseLocker(objstore.NewMemory(), "l/", time.Minute,
-		objstore.WithLeasePollInterval(2*time.Millisecond))}
+		objstore.WithLeaseBackoff(fastLeasePoll))}
 }
 
 func TestDistributedExcludes(t *testing.T) {
@@ -145,4 +146,11 @@ func TestLockContext(t *testing.T) {
 	}
 	var e error
 	release(&e)
+}
+
+// fastLeasePoll polls far more often than DefaultLeaseBackoff, so that a test
+// waiting on a lease does not wait 50ms at a time.
+func fastLeasePoll() ratecontrol.Backoff {
+	return ratecontrol.NewExponentialBackoff(2*time.Millisecond, 1,
+		ratecontrol.WithRandomizedDelays(true), ratecontrol.WithUnlimitedRetries(true))
 }

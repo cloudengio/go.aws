@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"cloudeng.io/algo/ratecontrol"
 	"cloudeng.io/aws/awstestutil"
 	"cloudeng.io/aws/s3fs"
 	"cloudeng.io/file/objstore"
@@ -38,6 +39,8 @@ type mockS3Object struct {
 
 // mockS3Client implements s3fs.Client with S3-faithful conditional PutObject
 // (If-Match / If-None-Match) and conditional DeleteObject (If-Match) semantics.
+// Each method reports a done context, as the SDK's own client does and as
+// objstoretest.Run requires of a Store.
 type mockS3Client struct {
 	mu      sync.Mutex
 	objects map[string]mockS3Object
@@ -59,7 +62,10 @@ func s3StatusErr(code int, errCode string) error {
 	}
 }
 
-func (m *mockS3Client) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+func (m *mockS3Client) GetObject(ctx context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	obj, ok := m.objects[aws.ToString(in.Key)]
@@ -73,7 +79,10 @@ func (m *mockS3Client) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...
 	}, nil
 }
 
-func (m *mockS3Client) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+func (m *mockS3Client) HeadObject(ctx context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	obj, ok := m.objects[aws.ToString(in.Key)]
@@ -86,7 +95,10 @@ func (m *mockS3Client) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ .
 	}, nil
 }
 
-func (m *mockS3Client) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+func (m *mockS3Client) PutObject(ctx context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	data, err := io.ReadAll(in.Body)
 	if err != nil {
 		return nil, err
@@ -111,7 +123,10 @@ func (m *mockS3Client) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...
 	return &s3.PutObjectOutput{ETag: aws.String(etag)}, nil
 }
 
-func (m *mockS3Client) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+func (m *mockS3Client) DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := aws.ToString(in.Key)
@@ -128,7 +143,10 @@ func (m *mockS3Client) DeleteObject(_ context.Context, in *s3.DeleteObjectInput,
 	return &s3.DeleteObjectOutput{}, nil
 }
 
-func (m *mockS3Client) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+func (m *mockS3Client) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	prefix := aws.ToString(in.Prefix)
@@ -304,7 +322,7 @@ func TestStoreDistributedLocker(t *testing.T) {
 	ctx := t.Context()
 	client := newMockS3Client()
 	locker := objstore.NewLeaseLocker(objstore.NewMemory(), "locks/", time.Minute,
-		objstore.WithLeasePollInterval(2*time.Millisecond))
+		objstore.WithLeaseBackoff(fastLeasePoll))
 	newStore := func(opts ...s3fs.Option) *s3fs.Store {
 		o := append([]s3fs.Option{s3fs.WithS3Client(client), s3fs.WithStoreLocker(locker)}, opts...)
 		return s3fs.NewStore(aws.Config{}, "b", "p", o...)
@@ -379,4 +397,11 @@ func TestStoreLocalstack(t *testing.T) {
 	if _, _, err := s.Get(ctx, "a/b"); err == nil {
 		t.Fatalf("Get after Take succeeded, expected error")
 	}
+}
+
+// fastLeasePoll polls far more often than DefaultLeaseBackoff, so that a test
+// waiting on a lease does not wait 50ms at a time.
+func fastLeasePoll() ratecontrol.Backoff {
+	return ratecontrol.NewExponentialBackoff(2*time.Millisecond, 1,
+		ratecontrol.WithRandomizedDelays(true), ratecontrol.WithUnlimitedRetries(true))
 }
