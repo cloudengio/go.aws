@@ -12,12 +12,15 @@ package rdsstore
 // database is available.
 
 import (
+	"crypto/tls"
 	"strings"
 	"testing"
 
+	"cloudeng.io/aws/dbpool"
 	"cloudeng.io/file/objstore/sqlstore"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/go-sql-driver/mysql"
 )
 
 func testParams() Params {
@@ -75,11 +78,11 @@ func TestRegionFallback(t *testing.T) {
 // without a live database, so they are asserted here.
 func TestMySQLConnectorSettings(t *testing.T) {
 	p := testParams()
-	c, err := newMySQLConnector(testConfig(), p, newOptions(nil))
+	mc, err := newMySQLConnector(testConfig(), p, newOptions(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	mc := c.(*mysqlConnector)
+	t.Cleanup(func() { mysql.DeregisterTLSConfig(mc.base.TLSConfig) })
 	switch {
 	case !mc.iam:
 		t.Error("IAM authentication is not the default")
@@ -98,17 +101,20 @@ func TestMySQLConnectorSettings(t *testing.T) {
 	}
 
 	// WithPassword turns off both the token and the cleartext permission.
-	c, err = newMySQLConnector(testConfig(), p, newOptions([]Option{WithPassword("hunter2")}))
+	mc2, err := newMySQLConnector(testConfig(), p, newOptions([]Option{WithPassword("hunter2")}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	mc = c.(*mysqlConnector)
+	t.Cleanup(func() { mysql.DeregisterTLSConfig(mc2.base.TLSConfig) })
+	if mc2.base.TLSConfig == mc.base.TLSConfig {
+		t.Errorf("two connectors for the same host share TLSConfig name %q", mc.base.TLSConfig)
+	}
 	switch {
-	case mc.iam:
+	case mc2.iam:
 		t.Error("IAM authentication was used despite WithPassword")
-	case mc.base.Passwd != "hunter2":
-		t.Errorf("Passwd = %q, want the password given", mc.base.Passwd)
-	case mc.base.AllowCleartextPasswords:
+	case mc2.base.Passwd != "hunter2":
+		t.Errorf("Passwd = %q, want the password given", mc2.base.Passwd)
+	case mc2.base.AllowCleartextPasswords:
 		t.Error("cleartext passwords are permitted for a password that is not a token")
 	}
 }
@@ -166,6 +172,15 @@ func TestTLSConfig(t *testing.T) {
 	if got := len(c.RootCAs.Subjects()); got != 1 { //nolint:staticcheck // SA1019: only the count is used.
 		t.Errorf("RootCAs holds %d certificates, want 1", got)
 	}
+
+	// An explicit ServerName on WithTLSConfig must be preserved.
+	c, err = newOptions([]Option{WithTLSConfig(&tls.Config{ServerName: "custom.example.com", MinVersion: tls.VersionTLS12})}).tlsFor(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ServerName != "custom.example.com" {
+		t.Errorf("ServerName = %q, want custom.example.com", c.ServerName)
+	}
 }
 
 // Store options reach sqlstore, which is what makes the table configurable
@@ -190,5 +205,27 @@ func TestStoreOptionsReachSQLStore(t *testing.T) {
 func TestNewFromPoolErrors(t *testing.T) {
 	if _, err := NewFromPool(nil); err == nil {
 		t.Error("accepted a nil pool")
+	}
+
+	poolCfg, err := dbpool.ConfigWithOverrides("postgres://127.0.0.1:5432", "appdb", "app", "127.0.0.1", 5432)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := dbpool.NewConnectionPool(t.Context(), poolCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	s, err := NewFromPool(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Store.Close: %v", err)
+	}
+	// Closing the Store must not close the caller-owned pool.
+	if s.pool != nil {
+		t.Error("Store.pool is non-nil for NewFromPool")
 	}
 }

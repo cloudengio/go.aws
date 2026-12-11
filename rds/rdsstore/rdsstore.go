@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"cloudeng.io/aws/dbpool"
@@ -182,7 +183,8 @@ type Store struct {
 	// pool is the pgx pool this Store created and must close, and is nil for
 	// a Store over a pool the caller owns: closing a *sql.DB opened from a
 	// pgx pool does not close the pool.
-	pool *dbpool.Pool
+	pool         *dbpool.Pool
+	mysqlTLSName string
 }
 
 // DB returns the database the store uses, for a caller that wants to apply
@@ -199,6 +201,9 @@ func (s *Store) Close() error {
 	err := s.db.Close()
 	if s.pool != nil {
 		s.pool.Close()
+	}
+	if s.mysqlTLSName != "" {
+		mysql.DeregisterTLSConfig(s.mysqlTLSName)
 	}
 	return err
 }
@@ -244,14 +249,23 @@ func NewMySQL(ctx context.Context, cfg aws.Config, p Params, opts ...Option) (*S
 	// are all worth reporting to whoever opened the store.
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
+		mysql.DeregisterTLSConfig(c.base.TLSConfig)
 		return nil, fmt.Errorf("rdsstore: connect to %s as %s: %w", p.Endpoint, p.User, err)
 	}
-	return newStore(db, nil, sqlstore.MySQL(), o)
+	s, err := newStore(db, nil, sqlstore.MySQL(), o)
+	if err != nil {
+		mysql.DeregisterTLSConfig(c.base.TLSConfig)
+		return nil, err
+	}
+	s.mysqlTLSName = c.base.TLSConfig
+	return s, nil
 }
 
-// mysqlTLSConfig is the name under which the TLS configuration is registered
-// with the MySQL driver, which refers to it by name in its DSN.
+// mysqlTLSConfig is the prefix under which each connector's TLS configuration
+// is registered with the MySQL driver, which refers to it by name in its DSN.
 const mysqlTLSConfig = "cloudeng.io/aws/rds/rdsstore"
+
+var mysqlTLSSeq atomic.Uint64
 
 // mysqlConnector generates a token for each connection it opens. The MySQL
 // protocol authenticates once, when the connection is established, so a
@@ -265,14 +279,14 @@ type mysqlConnector struct {
 	iam    bool
 }
 
-func newMySQLConnector(cfg aws.Config, p Params, o options) (driver.Connector, error) {
+func newMySQLConnector(cfg aws.Config, p Params, o options) (*mysqlConnector, error) {
 	tc, err := o.tlsFor(p.host())
 	if err != nil {
 		return nil, err
 	}
-	// The driver refers to a TLS configuration by name, so each host's is
-	// registered under one of its own.
-	tlsName := mysqlTLSConfig + "/" + p.host()
+	// The driver refers to a TLS configuration by name in a global registry,
+	// so each connector registers its own unique name.
+	tlsName := fmt.Sprintf("%s/%s/%d", mysqlTLSConfig, p.host(), mysqlTLSSeq.Add(1))
 	if err := mysql.RegisterTLSConfig(tlsName, tc); err != nil {
 		return nil, fmt.Errorf("rdsstore: TLS configuration: %w", err)
 	}
@@ -336,7 +350,7 @@ func NewPostgres(ctx context.Context, cfg aws.Config, p Params, opts ...Option) 
 	}
 	o := newOptions(opts)
 	host, port, _ := net.SplitHostPort(p.Endpoint)
-	conn := fmt.Sprintf("postgres://%s@%s:%s/%s", p.User, host, port, p.Database)
+	conn := fmt.Sprintf("postgres://%s:%s", host, port)
 	poolConfig, err := dbpool.ConfigWithOverrides(conn, p.Database, p.User, host, 0)
 	if err != nil {
 		return nil, fmt.Errorf("rdsstore: %w", err)
