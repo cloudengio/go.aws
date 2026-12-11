@@ -39,6 +39,14 @@ func (m *mockClient) ListSecretVersionIds(_ context.Context, _ *secretsmanager.L
 	panic("not implemented")
 }
 
+func (m *mockClient) ListSecrets(_ context.Context, _ *secretsmanager.ListSecretsInput, _ ...func(*secretsmanager.Options)) (*secretsmanager.ListSecretsOutput, error) {
+	panic("not implemented")
+}
+
+func (m *mockClient) RestoreSecret(_ context.Context, _ *secretsmanager.RestoreSecretInput, _ ...func(*secretsmanager.Options)) (*secretsmanager.RestoreSecretOutput, error) {
+	panic("not implemented")
+}
+
 func (m *mockClient) DeleteSecret(_ context.Context, _ *secretsmanager.DeleteSecretInput, _ ...func(*secretsmanager.Options)) (*secretsmanager.DeleteSecretOutput, error) {
 	panic("not implemented")
 }

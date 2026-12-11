@@ -14,6 +14,7 @@ import (
 	"cloudeng.io/errors"
 	"cloudeng.io/file"
 	"cloudeng.io/file/filewalk"
+	"cloudeng.io/file/objstore"
 	"cloudeng.io/path/cloudpath"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -25,11 +26,13 @@ import (
 type Option func(o *options)
 
 type options struct {
-	delimiter byte
-	s3options s3.Options
-	client    Client
-	scanSize  int
-	prefetch  int
+	delimiter         byte
+	s3options         s3.Options
+	client            Client
+	scanSize          int
+	prefetch          int
+	conditionalDelete bool
+	locker            objstore.Locker
 }
 
 // WithS3Options wraps s3.Options for use when creating an s3.Client.
@@ -79,6 +82,26 @@ func WithDelimiter(d byte) Option {
 	}
 }
 
+// WithConditionalDelete configures whether Store uses S3 conditional delete
+// (DeleteObject with IfMatch). It defaults to true; set to false for S3
+// endpoints that do not support conditional deletes, which causes Store to
+// serialize mutations in-process and report objstore.ScopeProcess.
+func WithConditionalDelete(enabled bool) Option {
+	return func(o *options) {
+		o.conditionalDelete = enabled
+	}
+}
+
+// WithStoreLocker specifies a distributed lock manager for Store. It is used
+// to serialize mutations only when conditional deletes are disabled, in
+// which case Store reports objstore.ScopeGlobal provided that every client
+// of the bucket uses the same Locker.
+func WithStoreLocker(l objstore.Locker) Option {
+	return func(o *options) {
+		o.locker = l
+	}
+}
+
 type T struct {
 	client  Client
 	options options
@@ -90,12 +113,13 @@ func New(cfg aws.Config, options ...Option) filewalk.FS {
 }
 
 // NewS3FS creates a new instance of filewalk.FS and
-// file.ObjectFS backed by S3.
+// objstore.ObjectFS backed by S3.
 func NewS3FS(cfg aws.Config, options ...Option) *T {
 	s3fs := &T{}
 	s3fs.options.delimiter = '/'
 	s3fs.options.scanSize = 1000
 	s3fs.options.prefetch = DefaultPrefetch
+	s3fs.options.conditionalDelete = true
 	for _, fn := range options {
 		fn(&s3fs.options)
 	}
