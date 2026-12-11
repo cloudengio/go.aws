@@ -44,6 +44,8 @@ cloudeng.io/types v0.0.0-20261210203704-21556aa4465e h1:+CITUC91vww4eBqE3E51luKv
 cloudeng.io/types v0.0.0-20261210203704-21556aa4465e/go.mod h1:PWKCmFQwXGQKSeH6AlXwHfxUK227rTJs4FZKkMEACKE=
 cloudeng.io/windows v0.0.0-20251203211350-c30caae1cc5e h1:88FLgbskFkcsZSgh3jncYqYBg1J2eLHGzmdp74APrCQ=
 cloudeng.io/windows v0.0.0-20251203211350-c30caae1cc5e/go.mod h1:tUOArMXLISe8OY+lHimWwdHMev5N7MwQGczQgTYZb3Y=
+filippo.io/edwards25519 v1.2.0 h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=
+filippo.io/edwards25519 v1.2.0/go.mod h1:xzAOLCNug/yB62zG1bQ8uziwrIqIuxhctzJT18Q77mc=
 github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 h1:m2xcjRABtG288vnlV3U/PKh/HnPURxZp50RKNUwBxM8=
 github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4/go.mod h1:MTUE7ZuZO89FAtAwozGg6AWD83pcdefnEq5gF82MB8s=
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
@@ -62,6 +64,8 @@ github.com/aws/aws-sdk-go-v2/feature/dsql/auth v1.2.16 h1:n+RIKTIFyBLO75gZZxmSwD
 github.com/aws/aws-sdk-go-v2/feature/dsql/auth v1.2.16/go.mod h1:HwH1XzFz3l2KDQWl8Q2tc19b8cKDKH51fjNfMJbsVNE=
 github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13 h1:LQawd3XRGWaTFOjLa4V49LmrYHD0so0NrFli2hSblT0=
 github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13/go.mod h1:RIauMxbmTxOCbcecuKdNbiu06+PVnhBBLDEclsYaeIg=
+github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.16 h1:QVW0KMNkhFpEIf35h5dhxufZx5Cll5rh3BlEwUlo1l0=
+github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.16/go.mod h1:ZvK3UUyIipUY5AGusv/AuofjTQdQaqfPqIRvIsUMQz0=
 github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 h1:PotmxOWqi57VcxKXe/+zHcoZWwswCp4ejDmcmWJouMs=
 github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16/go.mod h1:JccY1f0MiUR87igDSGP9nDalbCq57Zhis+Y4uE6tvq8=
 github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 h1:bWoYJYpid0zXdCRtVtw9l5x7OVJQltiSl8GmNNWneWA=
@@ -136,6 +140,8 @@ github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
 github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
 github.com/go-logr/stdr v1.2.2 h1:hSWxHoqTgW2S2qGc0LTAI563KZ5YKYRhT3MFKZMbjag=
 github.com/go-logr/stdr v1.2.2/go.mod h1:mMo/vtBO5dYbehREoey6XUKy/eSumjCCveDpRre4VKE=
+github.com/go-sql-driver/mysql v1.11.0 h1:0dFnuu2mR7g+8Smo/rL18y1WnTLgVrHttzSahf20Gb4=
+github.com/go-sql-driver/mysql v1.11.0/go.mod h1:evJsoGjlO/9BFsnfXyjtluDYb3OSGzPNOnUaBl/2Dao=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
