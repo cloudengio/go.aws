@@ -7,17 +7,6 @@ import cloudeng.io/aws/awssecretsfs
 Package awssecrets provides an implementation of fs.ReadFileFS that reads
 secrets from the AWS secretsmanager.
 
-## Variables
-### ErrSecretTooLarge
-```go
-ErrSecretTooLarge = errors.New("secret exceeds the 65536 byte Secrets Manager limit")
-
-```
-ErrSecretTooLarge is returned by Store.Put when the data, with the store's
-one byte encoding header, exceeds the Secrets Manager limit.
-
-
-
 ## Types
 ### Type Client
 ```go
@@ -61,7 +50,7 @@ func WithRecoveryDelay(days int64) Option
 ```
 WithRecoveryDelay specifies the number of days to retain a secret after
 deletion. Set to 0 for immediate deletion without recovery. The default is 7
-days for the filesystem and 0 for Store.
+days.
 
 
 ```go
@@ -83,86 +72,6 @@ func WithSingleFlight(enabled bool) Option
 ```
 WithSingleFlight specifies whether to use singleflight to suppress duplicate
 Read calls to secretsmanager for the same secret.
-
-
-```go
-func WithStoreLocker(l objstore.Locker) Option
-```
-WithStoreLocker specifies a distributed lock manager for Store, which then
-holds a lock on each secret for the duration of every Put, Delete and Take,
-and reports objstore.ScopeGlobal. All clients of the secrets must use the
-same Locker, which is not used by the filesystem.
-
-
-
-
-### Type Store
-```go
-type Store struct {
-	// contains filtered or unexported fields
-}
-```
-Store is an objstore.Store and objstore.Lister backed by AWS Secrets
-Manager. Because Secrets Manager does not support native compare-and-swap
-across independent operations, Store serializes operations per key using
-in-process locks and derives versions from object contents. It reports
-objstore.ScopeProcess unless WithStoreLocker is used, in which case it also
-takes a distributed lock for each mutation and reports objstore.ScopeGlobal,
-provided that every client of the secrets uses a Store with the same
-locking. Keys, and the prefix, may only contain the characters that Secrets
-Manager allows in names (letters, digits and "/_+=.@-"), and values are
-limited to 65535 bytes.
-
-### Functions
-
-```go
-func NewStore(cfg aws.Config, prefix string, opts ...Option) *Store
-```
-NewStore creates a new Store backed by AWS Secrets Manager. If prefix is
-non-empty, keys are stored under "<prefix>/<key>". By default, Store sets
-the deletion recovery window to 0 (immediate deletion without recovery) so
-Delete and Take take effect immediately; use WithRecoveryDelay to override,
-in which case a Put to a key that is awaiting deletion restores it first.
-cfg is not used if WithSecretsClient is specified.
-
-
-
-### Methods
-
-```go
-func (s *Store) Delete(ctx context.Context, key string, ifMatch objstore.Version) (err error)
-```
-Delete implements objstore.Store.
-
-
-```go
-func (s *Store) Get(ctx context.Context, key string) ([]byte, objstore.Version, error)
-```
-Get implements objstore.Store.
-
-
-```go
-func (s *Store) List(ctx context.Context, prefix string) iter.Seq2[string, error]
-```
-List implements objstore.Lister.
-
-
-```go
-func (s *Store) Put(ctx context.Context, key string, data []byte, opts objstore.PutOptions) (ver objstore.Version, err error)
-```
-Put implements objstore.Store.
-
-
-```go
-func (s *Store) Scope() objstore.Scope
-```
-Scope implements objstore.Store.
-
-
-```go
-func (s *Store) Take(ctx context.Context, key string) (data []byte, err error)
-```
-Take implements objstore.Store.
 
 
 
