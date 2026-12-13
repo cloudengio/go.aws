@@ -34,6 +34,9 @@ func InterpretError(err error) error {
 	if serr, ok := errors.AsType[*secrets.ResourceNotFoundException](err); ok {
 		return fmt.Errorf("%v: %w", serr.Error(), fs.ErrNotExist)
 	}
+	if serr, ok := errors.AsType[*secrets.ResourceExistsException](err); ok {
+		return fmt.Errorf("%v: %w", serr.Error(), fs.ErrExist)
+	}
 	if serr, ok := errors.AsType[*secrets.InvalidRequestException](err); ok {
 		if strings.Contains(serr.ErrorMessage(), "currently marked deleted") {
 			return fmt.Errorf("%v: %w", serr.Error(), fs.ErrNotExist)
