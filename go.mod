@@ -3,7 +3,7 @@ module cloudeng.io/aws
 go 1.27.0
 
 require (
-	cloudeng.io/algo v0.0.0-20261211200254-402a023bdfa8
+	cloudeng.io/algo v0.0.0-20261211214813-2996018581fd
 	cloudeng.io/cicd v0.0.0-20261211200254-402a023bdfa8
 	cloudeng.io/cmdutil v0.0.0-20261211200254-402a023bdfa8
 	cloudeng.io/errors v0.0.14-0.20261211200254-402a023bdfa8
@@ -25,7 +25,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.1
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.80.4
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
-	github.com/aws/smithy-go v1.29.0
+	github.com/aws/smithy-go v1.30.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/orlangure/gnomock v0.32.0
@@ -34,8 +34,8 @@ require (
 
 require (
 	cloudeng.io/os v0.0.0-20261209042949-c0f7249fdd54 // indirect
-	cloudeng.io/sys v0.0.0-20261210203704-21556aa4465e // indirect
-	cloudeng.io/types v0.0.0-20261210203704-21556aa4465e // indirect
+	cloudeng.io/sys v0.0.0-20261211214813-2996018581fd // indirect
+	cloudeng.io/types v0.0.0-20261211214813-2996018581fd // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
@@ -71,6 +71,7 @@ require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
+	github.com/klauspost/compress v1.20.1 // indirect
 	github.com/lib/pq v1.10.9 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/sys/sequential v0.6.0 // indirect
