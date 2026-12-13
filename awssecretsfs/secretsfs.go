@@ -129,6 +129,27 @@ func (smfs *T) WriteFile(nameOrArn string, data []byte, mode fs.FileMode) error 
 	return smfs.WriteFileCtx(context.Background(), nameOrArn, data, mode)
 }
 
+// WriteFileCtx creates or updates a secret, as allowed by WithAllowCreation
+// and WithAllowUpdates.
+//
+// Concurrency: whether the secret exists is checked and then it is created or
+// updated, and Secrets Manager has no conditional write, so this is not atomic
+// across processes. Concurrent creations are safe, because CreateSecret fails
+// on the server if the name exists: the loser gets an error wrapping
+// fs.ErrExist. Concurrent updates are last-writer-wins, and an update can
+// race with a deletion.
+//
+// A conditional update could be built on version stages, which is untested
+// and would need verifying against real AWS before it is relied on. Every
+// PutSecretValue makes a new version and moves the AWSCURRENT label to it.
+// A compare-and-swap would read the current VersionId, write the new value
+// as a version with a client request token and no stage (PutSecretValue with
+// VersionStages set to a private label, such as "pending"), and then call
+// UpdateSecretVersionStage to move AWSCURRENT from the version that was read
+// (RemoveFromVersionId) to the new one (MoveToVersionId). It would be
+// atomic only if the service rejects the move when RemoveFromVersionId no
+// longer holds AWSCURRENT, which is what must be verified, together with
+// the error returned and the cleanup of orphaned "pending" versions.
 func (smfs *T) WriteFileCtx(ctx context.Context, nameOrArn string, data []byte, _ fs.FileMode) error {
 	if !smfs.options.allowNew && !smfs.options.allowUpdates {
 		return fmt.Errorf("creations and updates are not allowed: %w", fs.ErrPermission)
@@ -156,7 +177,7 @@ func (smfs *T) WriteFileCtx(ctx context.Context, nameOrArn string, data []byte, 
 		Name:         aws.String(nameOrArn),
 		SecretBinary: data,
 	})
-	return err
+	return translateError(err)
 }
 
 // Delete deletes the secret with the given name. Name can be the short name of the secret or the ARN.
