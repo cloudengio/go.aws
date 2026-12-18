@@ -19,6 +19,7 @@ package rdsstore
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -33,12 +34,9 @@ import (
 // liveStores returns a function that creates an empty store over db, for the
 // conformance suite: the table is created once and emptied for each sub-test,
 // each of which requires a store with nothing in it.
-func liveStores(t *testing.T, db *sql.DB, d sqlstore.Dialect, opts ...sqlstore.Option) func(*testing.T) objstore.Store {
+func liveStores(t *testing.T, db *sql.DB, d sqlstore.Dialect) func(*testing.T) objstore.Store {
 	t.Helper()
-	// A table of this test's own, so that a database holding the application's
-	// store is not disturbed by running the suite against it.
-	opts = append([]sqlstore.Option{sqlstore.WithTable("objstore_conformance_test")}, opts...)
-	s, err := sqlstore.New(db, d, opts...)
+	s, err := sqlstore.New(db, d, conformanceSchema())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,12 +47,31 @@ func liveStores(t *testing.T, db *sql.DB, d sqlstore.Dialect, opts ...sqlstore.O
 		if _, err := db.ExecContext(t.Context(), "DELETE FROM objstore_conformance_test"); err != nil {
 			t.Fatal(err)
 		}
-		s, err := sqlstore.New(db, d, opts...)
+		s, err := sqlstore.New(db, d, conformanceSchema())
 		if err != nil {
 			t.Fatal(err)
 		}
 		return s
 	}
+}
+
+// liveStore returns an empty sqlstore.Store, for the tests that need its
+// methods beyond objstore.Store's.
+func liveStore(t *testing.T, db *sql.DB, d sqlstore.Dialect) *sqlstore.Store {
+	t.Helper()
+	s, ok := liveStores(t, db, d)(t).(*sqlstore.Store)
+	if !ok {
+		t.Fatal("liveStores did not return a *sqlstore.Store")
+	}
+	return s
+}
+
+// conformanceSchema is a table of the tests' own, so that a database holding
+// the application's store is not disturbed by running them against it.
+func conformanceSchema() sqlstore.Schema {
+	s := sqlstore.DefaultSchema()
+	s.Table = "objstore_conformance_test"
+	return s
 }
 
 // liveDB opens the database named by the environment, skipping the test if it
@@ -104,8 +121,7 @@ func TestLiveScope(t *testing.T) {
 			objstoretest.RunScope(t, func(t *testing.T) (objstore.Store, objstore.Store) {
 				newFirst := liveStores(t, first, tc.dialect)
 				s1 := newFirst(t)
-				s2, err := sqlstore.New(second, tc.dialect,
-					sqlstore.WithTable("objstore_conformance_test"))
+				s2, err := sqlstore.New(second, tc.dialect, conformanceSchema())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -166,20 +182,26 @@ func TestLiveDDL(t *testing.T) {
 		t.Run(tc.dialect.Name(), func(t *testing.T) {
 			db := liveDB(t, tc.env, tc.driver)
 			ctx := t.Context()
-			for i, opts := range [][]sqlstore.Option{
-				nil,
-				{sqlstore.WithUpdatedColumn("")},
-				{sqlstore.WithKeyColumn("k"), sqlstore.WithValueColumn("v"),
-					sqlstore.WithVersionColumn("ver"), sqlstore.WithKeyLength(700)},
+			noUpdated := sqlstore.DefaultSchema()
+			noUpdated.Updated = ""
+			for i, schema := range []sqlstore.Schema{
+				sqlstore.DefaultSchema(),
+				noUpdated,
+				{Key: "k", Value: "v", Version: "ver", Updated: "at", KeyLength: 700},
 			} {
 				table := fmt.Sprintf("objstore_ddl_test_%d", i)
-				opts = append([]sqlstore.Option{sqlstore.WithTable(table)}, opts...)
-				s, err := sqlstore.New(db, tc.dialect, opts...)
+				schema.Table = table
+				s, err := sqlstore.New(db, tc.dialect, schema)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if err := s.CreateTable(ctx); err != nil {
 					t.Errorf("%s:\n%s", err, s.CreateTableDDL())
+				} else if err := s.Check(ctx); err != nil {
+					// The table the DDL creates must pass the check that
+					// tables created otherwise are held to, which also
+					// exercises the write statements against the engine.
+					t.Errorf("Check: %v", err)
 				}
 				if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+table); err != nil {
 					t.Error(err)
@@ -187,4 +209,95 @@ func TestLiveDDL(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A store used within a transaction, through With, must have its writes
+// committed or rolled back with it.
+func TestLivePostgresTransactions(t *testing.T) {
+	ctx := t.Context()
+	db := liveDB(t, "RDSSTORE_POSTGRES_DSN", "pgx")
+	d := sqlstore.Postgres()
+	s := liveStore(t, db, d)
+
+	// Rolled back, then committed.
+	for _, commit := range []bool{false, true} {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.With(tx).Put(ctx, "tx", []byte("v"), objstore.PutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			err = tx.Commit()
+		} else {
+			err = tx.Rollback()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = s.Get(ctx, "tx")
+		if commit && err != nil {
+			t.Errorf("Get after commit: %v", err)
+		}
+		if !commit && !errors.Is(err, objstore.ErrNotExist) {
+			t.Errorf("Get after rollback: got %v, want ErrNotExist", err)
+		}
+	}
+}
+
+// Two serializable transactions that each read the object and then replace
+// it cannot both commit, and the failure must be recognized as a conflict
+// from the error pgx actually returns, which is how a DSQL conflict is also
+// reported, though DSQL does so at commit. A conflict is wrapped as
+// ErrConflict only when the store's own statement reports it: the commit is
+// the caller's.
+func TestLivePostgresSerializationConflict(t *testing.T) {
+	ctx := t.Context()
+	db := liveDB(t, "RDSSTORE_POSTGRES_DSN", "pgx")
+	d := sqlstore.Postgres()
+	s := liveStore(t, db, d)
+	if _, err := s.Put(ctx, "tx", []byte("v"), objstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
+	tx1, err := db.BeginTx(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx1.Rollback() //nolint:errcheck
+	tx2, err := db.BeginTx(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx2.Rollback() //nolint:errcheck
+	s1, s2 := s.With(tx1), s.With(tx2)
+	_, v1, err := s1.Get(ctx, "tx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, v2, err := s2.Get(ctx, "tx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Put(ctx, "tx", []byte("1"), objstore.PutOptions{IfMatch: v1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx1.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s2.Put(ctx, "tx", []byte("2"), objstore.PutOptions{IfMatch: v2})
+	fromStore := err != nil
+	if !fromStore {
+		err = tx2.Commit()
+	}
+	// The store's own precondition is not what fails, the row still
+	// holding v2 as far as tx2 can see: the database refuses the write.
+	if !d.IsConflict(err) {
+		t.Fatalf("second transaction: got %v, want a serialization failure", err)
+	}
+	if fromStore && !errors.Is(err, objstore.ErrConflict) {
+		t.Errorf("second transaction: %v does not wrap ErrConflict", err)
+	}
+	t.Logf("conflict reported as: %v", err)
 }
