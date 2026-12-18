@@ -3,12 +3,12 @@ module cloudeng.io/aws
 go 1.27.0
 
 require (
-	cloudeng.io/algo v0.0.0-20261211214813-2996018581fd
+	cloudeng.io/algo v0.0.0-20261213005701-54057fd3561a
 	cloudeng.io/cicd v0.0.0-20261211200254-402a023bdfa8
 	cloudeng.io/cmdutil v0.0.0-20261211200254-402a023bdfa8
 	cloudeng.io/errors v0.0.14-0.20261211200254-402a023bdfa8
-	cloudeng.io/file v0.0.0-20261211200254-402a023bdfa8
-	cloudeng.io/logging v0.0.0-20261211200254-402a023bdfa8
+	cloudeng.io/file v0.0.0-20261218000659-17f9cc62a434
+	cloudeng.io/logging v0.0.0-20261213005701-54057fd3561a
 	cloudeng.io/path v0.0.10-0.20261211200254-402a023bdfa8
 	cloudeng.io/sync v0.0.14-0.20261211200254-402a023bdfa8
 	cloudeng.io/text v0.0.16-0.20261211200254-402a023bdfa8
@@ -33,8 +33,8 @@ require (
 )
 
 require (
-	cloudeng.io/os v0.0.0-20261209042949-c0f7249fdd54 // indirect
-	cloudeng.io/sys v0.0.0-20261211214813-2996018581fd // indirect
+	cloudeng.io/os v0.0.0-20261213005701-54057fd3561a // indirect
+	cloudeng.io/sys v0.0.0-20261213005701-54057fd3561a // indirect
 	cloudeng.io/types v0.0.0-20261211214813-2996018581fd // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
