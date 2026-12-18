@@ -76,10 +76,18 @@ the store, an Option having no way to fail.
 
 
 ```go
+func WithSchema(schema sqlstore.Schema) Option
+```
+WithSchema sets the table the store uses, see sqlstore.Schema for what is
+required of it. The default is sqlstore.DefaultSchema. An invalid schema
+is reported by the function that opens the store, and a table created other
+than by the store's CreateTableDDL can be verified with its Check.
+
+
+```go
 func WithStoreOptions(opts ...sqlstore.Option) Option
 ```
-WithStoreOptions passes options through to sqlstore.New, which is how the
-table name, its primary key and the rest of the schema are configured.
+WithStoreOptions passes options through to sqlstore.New.
 
 
 ```go
@@ -161,9 +169,10 @@ NewMySQL returns a Store on an RDS or Aurora MySQL database. Each new
 connection is authenticated with a freshly generated IAM token unless
 WithPassword is used.
 
-The table is not created: apply the store's CreateTableDDL with the
-migrations that manage the enclosing schema, or call CreateTable for a table
-the caller owns outright.
+The table is not created: create it with the migrations that manage the
+enclosing schema, which may apply the store's CreateTableDDL, or call
+CreateTable for a table the caller owns outright. The store's Check verifies
+a table created some other way.
 
 
 ```go

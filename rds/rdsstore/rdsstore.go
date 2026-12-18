@@ -92,6 +92,7 @@ func (p Params) region(cfg aws.Config) string {
 type Option func(*options)
 
 type options struct {
+	schema    *sqlstore.Schema
 	store     []sqlstore.Option
 	tlsConfig *tls.Config
 	rootCAs   []byte
@@ -101,8 +102,15 @@ type options struct {
 	maxIdle   int
 }
 
-// WithStoreOptions passes options through to sqlstore.New, which is how the
-// table name, its primary key and the rest of the schema are configured.
+// WithSchema sets the table the store uses, see sqlstore.Schema for what is
+// required of it. The default is sqlstore.DefaultSchema. An invalid schema is
+// reported by the function that opens the store, and a table created other
+// than by the store's CreateTableDDL can be verified with its Check.
+func WithSchema(schema sqlstore.Schema) Option {
+	return func(o *options) { o.schema = &schema }
+}
+
+// WithStoreOptions passes options through to sqlstore.New.
 func WithStoreOptions(opts ...sqlstore.Option) Option {
 	return func(o *options) { o.store = append(o.store, opts...) }
 }
@@ -152,6 +160,14 @@ func newOptions(opts []Option) options {
 		fn(&o)
 	}
 	return o
+}
+
+// storeSchema returns the schema configured, or the default.
+func (o options) storeSchema() sqlstore.Schema {
+	if o.schema != nil {
+		return *o.schema
+	}
+	return sqlstore.DefaultSchema()
 }
 
 // tlsFor returns the TLS configuration to use, with ServerName filled in.
@@ -216,7 +232,7 @@ func newStore(db *sql.DB, pool *dbpool.Pool, d sqlstore.Dialect, o options) (*St
 	if o.maxIdle > 0 {
 		db.SetMaxIdleConns(o.maxIdle)
 	}
-	s, err := sqlstore.New(db, d, o.store...)
+	s, err := sqlstore.New(db, d, o.storeSchema(), o.store...)
 	if err != nil {
 		db.Close()
 		if pool != nil {
@@ -231,9 +247,10 @@ func newStore(db *sql.DB, pool *dbpool.Pool, d sqlstore.Dialect, o options) (*St
 // connection is authenticated with a freshly generated IAM token unless
 // WithPassword is used.
 //
-// The table is not created: apply the store's CreateTableDDL with the
-// migrations that manage the enclosing schema, or call CreateTable for a
-// table the caller owns outright.
+// The table is not created: create it with the migrations that manage the
+// enclosing schema, which may apply the store's CreateTableDDL, or call
+// CreateTable for a table the caller owns outright. The store's Check
+// verifies a table created some other way.
 func NewMySQL(ctx context.Context, cfg aws.Config, p Params, opts ...Option) (*Store, error) {
 	if err := p.validate(); err != nil {
 		return nil, err

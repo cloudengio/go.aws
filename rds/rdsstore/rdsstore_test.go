@@ -183,14 +183,16 @@ func TestTLSConfig(t *testing.T) {
 	}
 }
 
-// Store options reach sqlstore, which is what makes the table configurable
-// for an enclosing schema.
-func TestStoreOptionsReachSQLStore(t *testing.T) {
-	o := newOptions([]Option{WithStoreOptions(
-		sqlstore.WithTable("accounts.tokens"),
-		sqlstore.WithKeyColumn("token_id"),
-	)})
-	s, err := sqlstore.New(placeholderDB(t), sqlstore.MySQL(), o.store...)
+// The schema reaches sqlstore, which is what makes the table configurable
+// for an enclosing schema, and the default is sqlstore's.
+func TestSchemaReachesSQLStore(t *testing.T) {
+	if got := newOptions(nil).storeSchema(); got != sqlstore.DefaultSchema() {
+		t.Errorf("default schema: got %+v", got)
+	}
+	schema := sqlstore.DefaultSchema()
+	schema.Table, schema.Key = "accounts.tokens", "token_id"
+	o := newOptions([]Option{WithSchema(schema)})
+	s, err := sqlstore.New(placeholderDB(t), sqlstore.MySQL(), o.storeSchema(), o.store...)
 	if err != nil {
 		t.Fatal(err)
 	}
