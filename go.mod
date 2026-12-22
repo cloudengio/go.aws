@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	cloudeng.io/algo v0.0.0-20261213005701-54057fd3561a
 	cloudeng.io/cicd v0.0.0-20261211200254-402a023bdfa8
-	cloudeng.io/cmdutil v0.0.0-20261211200254-402a023bdfa8
+	cloudeng.io/cmdutil v0.0.0-20261220194812-1d792c4cb8f4
 	cloudeng.io/errors v0.0.14-0.20261211200254-402a023bdfa8
 	cloudeng.io/file v0.0.0-20261218000659-17f9cc62a434
 	cloudeng.io/logging v0.0.0-20261213005701-54057fd3561a
@@ -24,6 +24,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.2
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.1
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.80.4
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/aws/smithy-go v1.30.0
 	github.com/go-sql-driver/mysql v1.11.0
@@ -35,7 +36,7 @@ require (
 require (
 	cloudeng.io/os v0.0.0-20261213005701-54057fd3561a // indirect
 	cloudeng.io/sys v0.0.0-20261213005701-54057fd3561a // indirect
-	cloudeng.io/types v0.0.0-20261211214813-2996018581fd // indirect
+	cloudeng.io/types v0.0.0-20261213005701-54057fd3561a // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
@@ -49,7 +50,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0 // indirect
 	github.com/aws/session-manager-plugin v0.0.0-20261009233402-6430675a4403 // indirect

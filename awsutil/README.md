@@ -36,12 +36,29 @@ func IsARN(name string) bool
 ```
 IsArn returns true if the supplied string is an ARN.
 
+### Func IsAccessDenied
+```go
+func IsAccessDenied(err error) bool
+```
+IsAccessDenied returns true if err is, or wraps, an AWS API error whose code
+indicates that access was denied. Services differ in the code that they use:
+S3 uses "AccessDenied", whereas most others, eg. Secrets Manager, Systems
+Manager and KMS, use "AccessDeniedException".
+
 ### Func Region
 ```go
 func Region(_ context.Context, cfg aws.Config) string
 ```
 Region obtains the AWS region either from the supplied config or from the
 environment.
+
+### Func WrapFSError
+```go
+func WrapFSError(sentinel, err error) error
+```
+WrapFSError returns an error that wraps both sentinel, eg. fs.ErrNotExist
+or fs.ErrPermission, and err, so that errors.Is(sentinel) succeeds while the
+original error remains available via errors.Is and errors.As.
 
 
 
