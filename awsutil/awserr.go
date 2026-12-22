@@ -50,3 +50,26 @@ func InterpretError(err error) error {
 	}
 	return err
 }
+
+// IsAccessDenied returns true if err is, or wraps, an AWS API error whose
+// code indicates that access was denied. Services differ in the code that
+// they use: S3 uses "AccessDenied", whereas most others, eg. Secrets Manager,
+// Systems Manager and KMS, use "AccessDeniedException".
+func IsAccessDenied(err error) bool {
+	apiErr, ok := errors.AsType[smithy.APIError](err)
+	if !ok {
+		return false
+	}
+	switch apiErr.ErrorCode() {
+	case "AccessDenied", "AccessDeniedException":
+		return true
+	}
+	return false
+}
+
+// WrapFSError returns an error that wraps both sentinel, eg. fs.ErrNotExist
+// or fs.ErrPermission, and err, so that errors.Is(sentinel) succeeds while
+// the original error remains available via errors.Is and errors.As.
+func WrapFSError(sentinel, err error) error {
+	return fmt.Errorf("%w: %w", sentinel, err)
+}

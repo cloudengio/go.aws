@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"path"
 
+	"cloudeng.io/aws/awsutil"
 	"cloudeng.io/errors"
 	"cloudeng.io/file"
 	"cloudeng.io/file/filewalk"
@@ -194,11 +195,7 @@ func (s3fs *T) Base(p string) string {
 }
 
 func (s3fs *T) IsPermissionError(err error) bool {
-	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.ErrorCode() == "AccessDenied"
-	}
-	return false
+	return awsutil.IsAccessDenied(err)
 }
 
 func (s3fs *T) IsNotExist(err error) bool {

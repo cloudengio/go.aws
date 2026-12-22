@@ -10,11 +10,13 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"cloudeng.io/aws/ssmparamfs"
 	"cloudeng.io/cmdutil/cmdconfig"
+	"cloudeng.io/file"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
@@ -26,14 +28,42 @@ type fakeClient struct {
 	denied     map[string]bool
 	versionErr map[string]bool
 	nilParam   map[string]bool
-	decrypt    []bool
+	gate       chan struct{} // if non-nil, GetParameter blocks until it is closed.
+
+	mu      sync.Mutex
+	decrypt []bool
+	names   []string
 }
 
 var modTime = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
+// returnedName mimics the Parameter Store, which returns the name of the
+// parameter without any version or label selector, and an ARN as is.
+func returnedName(name string) string {
+	if strings.HasPrefix(name, "arn:") {
+		return name
+	}
+	if i := strings.LastIndex(name, ":"); i > 0 {
+		return name[:i]
+	}
+	return name
+}
+
+func (f *fakeClient) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.names)
+}
+
 func (f *fakeClient) GetParameter(_ context.Context, in *ssm.GetParameterInput, _ ...func(*ssm.Options)) (*ssm.GetParameterOutput, error) {
 	name := aws.ToString(in.Name)
+	f.mu.Lock()
 	f.decrypt = append(f.decrypt, aws.ToBool(in.WithDecryption))
+	f.names = append(f.names, name)
+	f.mu.Unlock()
+	if f.gate != nil {
+		<-f.gate
+	}
 	if f.denied[name] {
 		return nil, &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "denied"}
 	}
@@ -48,7 +78,7 @@ func (f *fakeClient) GetParameter(_ context.Context, in *ssm.GetParameterInput, 
 		return nil, &types.ParameterNotFound{}
 	}
 	return &ssm.GetParameterOutput{Parameter: &types.Parameter{
-		Name:             aws.String(name),
+		Name:             aws.String(returnedName(name)),
 		Value:            aws.String(v),
 		LastModifiedDate: aws.Time(modTime),
 	}}, nil
@@ -210,5 +240,211 @@ func TestCmdconfig(t *testing.T) {
 	}
 	if _, err := cmdconfig.Load(ctx, &cfg, &ff, cmdconfig.Spec{Dirs: []string{"ssm:///app"}, FS: pfs}); err == nil || !strings.Contains(err.Error(), "missing.yml") {
 		t.Errorf("missing file: got %v, want an error naming missing.yml", err)
+	}
+}
+
+func TestParameterName(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+	}{
+		{"/app/config.yml", "/app/config.yml"},
+		{"ssm:///app/config.yml", "/app/config.yml"},
+		{"ssm://app/config.yml", "/app/config.yml"},
+		{"app/config.yml", "/app/config.yml"},
+		{"ssm://config", "config"},
+		{"config", "config"},
+		{"/app/config.yml:3", "/app/config.yml:3"},
+		{"arn:aws:ssm:us-east-1:123456789012:parameter/app/config.yml", "arn:aws:ssm:us-east-1:123456789012:parameter/app/config.yml"},
+		{"ssm://", ""},
+	} {
+		if got := ssmparamfs.ParameterName(tc.name); got != tc.want {
+			t.Errorf("ParameterName(%q): got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// A two-slash URI, as produced by Join with a two-slash directory,
+	// is read as a hierarchical name.
+	ctx := context.Background()
+	pfs, client := newFS(map[string]string{"/app/config.yml": "a: 1\n"})
+	name := pfs.Join("ssm://app", "config.yml")
+	if _, err := pfs.Stat(ctx, name); err != nil {
+		t.Fatalf("Stat(%q): %v", name, err)
+	}
+	if got, want := client.names, []string{"/app/config.yml"}; len(got) != 1 || got[0] != want[0] {
+		t.Errorf("Stat(%q): requested %v, want %v", name, got, want)
+	}
+}
+
+func TestSelectorsAndARNs(t *testing.T) {
+	ctx := context.Background()
+	arn := "arn:aws:ssm:us-east-1:123456789012:parameter/app/config.yml"
+	pfs, _ := newFS(map[string]string{
+		"/app/config.yml:3":    "version: 3\n",
+		"/app/config.yml:prod": "label: prod\n",
+		arn:                    "shared: true\n",
+	})
+	for _, tc := range []struct {
+		name, value string
+	}{
+		{"ssm:///app/config.yml:3", "version: 3\n"},
+		{"/app/config.yml:prod", "label: prod\n"},
+		{arn, "shared: true\n"},
+		{"ssm://" + arn, "shared: true\n"},
+	} {
+		fi, err := pfs.Stat(ctx, tc.name)
+		if err != nil {
+			t.Fatalf("Stat(%q): %v", tc.name, err)
+		}
+		if got, want := fi.Name(), "config.yml"; got != want {
+			t.Errorf("Stat(%q).Name: got %q, want %q", tc.name, got, want)
+		}
+		data, err := pfs.ReadFileCtx(ctx, tc.name)
+		if err != nil || string(data) != tc.value {
+			t.Errorf("ReadFileCtx(%q): got %q, %v, want %q", tc.name, data, err, tc.value)
+		}
+	}
+}
+
+func TestCache(t *testing.T) {
+	ctx := context.Background()
+	params := map[string]string{"/app/config.yml": "name: test\n"}
+
+	// Without a cache, Stat followed by ReadFile makes two calls.
+	pfs, client := newFS(params)
+	if _, err := pfs.Stat(ctx, "/app/config.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pfs.ReadFileCtx(ctx, "/app/config.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := client.calls(), 2; got != want {
+		t.Errorf("uncached: got %v calls, want %v", got, want)
+	}
+
+	// With a cache, the value fetched by Stat is reused by ReadFile and Open,
+	// including via the URI form of the name.
+	pfs, client = newFS(params, ssmparamfs.WithCache(time.Hour))
+	if _, err := pfs.Stat(ctx, "/app/config.yml"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := pfs.ReadFileCtx(ctx, "ssm:///app/config.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[0] = 'X' // must not modify the cached value.
+	f, err := pfs.OpenCtx(ctx, "/app/config.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = io.ReadAll(f)
+	if err != nil || string(data) != "name: test\n" {
+		t.Errorf("cached: read %q, %v", data, err)
+	}
+	if got, want := client.calls(), 1; got != want {
+		t.Errorf("cached: got %v calls, want %v", got, want)
+	}
+}
+
+func TestCacheMissesAndExpiry(t *testing.T) {
+	ctx := context.Background()
+	params := map[string]string{"/app/config.yml": "name: test\n"}
+
+	// Parameters that are not found are not cached.
+	pfs, client := newFS(params, ssmparamfs.WithCache(time.Hour))
+	for range 2 {
+		if _, err := pfs.Stat(ctx, "/app/missing.yml"); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("missing: got %v, want fs.ErrNotExist", err)
+		}
+	}
+	if got, want := client.calls(), 2; got != want {
+		t.Errorf("missing: got %v calls, want %v", got, want)
+	}
+
+	// Cached values expire.
+	pfs, client = newFS(params, ssmparamfs.WithCache(time.Millisecond))
+	if _, err := pfs.Stat(ctx, "/app/config.yml"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err := pfs.ReadFileCtx(ctx, "/app/config.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := client.calls(), 2; got != want {
+		t.Errorf("expired: got %v calls, want %v", got, want)
+	}
+}
+
+func TestConcurrentRequestsCombined(t *testing.T) {
+	ctx := context.Background()
+	pfs, client := newFS(map[string]string{"/app/config.yml": "name: test\n"})
+	client.gate = make(chan struct{})
+
+	const n = 10
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for range n {
+		wg.Go(func() {
+			data, err := pfs.ReadFileCtx(ctx, "/app/config.yml")
+			if err == nil && string(data) != "name: test\n" {
+				err = errors.New("unexpected value: " + string(data))
+			}
+			errs <- err
+		})
+	}
+	// Give every goroutine time to join the call in flight.
+	time.Sleep(100 * time.Millisecond)
+	close(client.gate)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if got, want := client.calls(), 1; got != want {
+		t.Errorf("got %v calls, want %v", got, want)
+	}
+}
+
+func TestOtherMethods(t *testing.T) {
+	ctx := context.Background()
+	pfs, _ := newFS(map[string]string{"/app/config.yml": "name: test\n"})
+
+	if _, err := pfs.Readlink(ctx, "/app/config.yml"); !errors.Is(err, file.ErrNotImplemented) {
+		t.Errorf("Readlink: got %v, want file.ErrNotImplemented", err)
+	}
+	fi, err := pfs.Lstat(ctx, "/app/config.yml")
+	if err != nil || fi.Name() != "config.yml" || fi.Size() != int64(len("name: test\n")) {
+		t.Errorf("Lstat: got %v, %v", fi, err)
+	}
+	f, err := pfs.Open("ssm:///app/config.yml")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer f.Close()
+	ffi, err := f.Stat()
+	if err != nil || ffi.Name() != "config.yml" || ffi.Mode().Perm() != 0o444 {
+		t.Errorf("Open.Stat: got %v, %v", ffi, err)
+	}
+
+	// IsPermissionError and IsNotExist also recognise errors that were not
+	// returned by this FS.
+	if !pfs.IsPermissionError(&smithy.GenericAPIError{Code: "AccessDeniedException"}) {
+		t.Errorf("IsPermissionError: raw AccessDeniedException not recognised")
+	}
+	if pfs.IsPermissionError(&smithy.GenericAPIError{Code: "ThrottlingException"}) {
+		t.Errorf("IsPermissionError: ThrottlingException recognised")
+	}
+	if !pfs.IsNotExist(&types.ParameterNotFound{}) {
+		t.Errorf("IsNotExist: raw ParameterNotFound not recognised")
+	}
+}
+
+func TestNewDefaultClient(t *testing.T) {
+	called := false
+	pfs := ssmparamfs.New(aws.Config{Region: "us-east-1"},
+		ssmparamfs.WithSSMOptions(func(*ssm.Options) { called = true }))
+	if pfs == nil || !called {
+		t.Errorf("New without WithClient: got %v, ssm options applied: %v", pfs, called)
 	}
 }

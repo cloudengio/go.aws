@@ -10,12 +10,29 @@
 // as URIs with the "ssm" scheme, eg. "ssm:///app/config.yml", in which case
 // the "ssm://" prefix is removed to obtain the parameter name. Hierarchical
 // parameter names start with a "/", so the URI form has three slashes.
+// The Parameter Store rejects names that contain a "/" but do not start
+// with one, so such names, eg. "ssm://app/config.yml", are treated as if
+// they started with a "/", ie. as "/app/config.yml".
+//
+// Any name accepted by GetParameter may be used, including a version or
+// label selector, eg. "/app/config.yml:3" or "/app/config.yml:prod", and
+// the ARN of a parameter shared from another account. A selector that does
+// not exist is reported as fs.ErrNotExist.
 //
 // The FS is intended for reading configuration files, for example via
 // cloudeng.io/cmdutil/cmdconfig with Spec.FS set to an instance of T and
 // Spec.Dirs set to an "ssm://" prefix. Directories are not supported:
 // Stat reports every parameter as a regular file and a name that is not a
 // parameter as not existing.
+//
+// Every Stat, Open and ReadFile is a GetParameter call, with decryption
+// unless disabled by WithDecryption, so Stat requires the same permissions
+// as ReadFile. cmdconfig calls Stat on every candidate name when searching
+// for a file and then reads the one it finds, which can amount to several
+// calls per file, each counting against the GetParameter quota and, for a
+// SecureString, a KMS decrypt. Concurrent requests for the same name are
+// always combined into a single call, and WithCache can be used to reuse
+// the value fetched by Stat for the read that follows it.
 package ssmparamfs
 
 import (
@@ -26,13 +43,15 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
+	"cloudeng.io/aws/awsutil"
 	"cloudeng.io/file"
+	"cloudeng.io/sync/ctxsync"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
-	"github.com/aws/smithy-go"
 )
 
 // Scheme is the URI scheme used for Parameter Store names.
@@ -52,6 +71,7 @@ type options struct {
 	client         Client
 	ssmOptions     []func(*ssm.Options)
 	withDecryption bool
+	cacheTTL       time.Duration
 }
 
 // WithClient specifies the client to use. If not specified, one is created
@@ -71,10 +91,24 @@ func WithSSMOptions(opts ...func(*ssm.Options)) Option {
 
 // WithDecryption controls whether SecureString parameters are decrypted,
 // the default is true. Decryption requires kms:Decrypt on the key used to
-// encrypt the parameter.
+// encrypt the parameter, and since Stat fetches the parameter it applies
+// to Stat as well as to Open and ReadFile.
 func WithDecryption(decrypt bool) Option {
 	return func(o *options) {
 		o.withDecryption = decrypt
+	}
+}
+
+// WithCache enables caching of the parameters that are fetched, so that
+// a Stat followed by a ReadFile or Open of the same name, as performed by
+// cmdconfig, results in a single GetParameter call. Cached values are
+// reused for ttl, so a change to a parameter may not be seen for up to
+// ttl; a ttl of zero, the default, disables caching. Only parameters that
+// were found are cached and, if decryption is enabled, the cache holds
+// decrypted values in memory.
+func WithCache(ttl time.Duration) Option {
+	return func(o *options) {
+		o.cacheTTL = ttl
 	}
 }
 
@@ -82,6 +116,15 @@ func WithDecryption(decrypt bool) Option {
 type T struct {
 	client  Client
 	options options
+	sf      ctxsync.SingleFlight
+
+	mu    sync.Mutex
+	cache map[string]cachedValue // guarded by mu, nil if caching is disabled.
+}
+
+type cachedValue struct {
+	value   paramValue
+	expires time.Time
 }
 
 var (
@@ -100,13 +143,23 @@ func New(cfg aws.Config, opts ...Option) *T {
 	if pfs.client == nil {
 		pfs.client = ssm.NewFromConfig(cfg, pfs.options.ssmOptions...)
 	}
+	if pfs.options.cacheTTL > 0 {
+		pfs.cache = map[string]cachedValue{}
+	}
 	return pfs
 }
 
 // ParameterName returns the Parameter Store name for name, ie. name with
-// any "ssm://" prefix removed.
+// any "ssm://" prefix removed. A name, other than an ARN, that contains a
+// "/" but does not start with one is invalid in the Parameter Store and is
+// returned with a leading "/", eg. "ssm://app/config.yml" yields
+// "/app/config.yml".
 func ParameterName(name string) string {
-	return strings.TrimPrefix(name, schemePrefix)
+	name = strings.TrimPrefix(name, schemePrefix)
+	if strings.Contains(name, "/") && !strings.HasPrefix(name, "/") && !awsutil.IsARN(name) {
+		return "/" + name
+	}
+	return name
 }
 
 // Scheme implements file.FS.
@@ -139,7 +192,9 @@ func (pfs *T) ReadFileCtx(ctx context.Context, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.value, nil
+	// The value may be shared with concurrent callers or held in the
+	// cache, so return a copy that the caller is free to modify.
+	return bytes.Clone(p.value), nil
 }
 
 // Readlink implements file.FS, the Parameter Store has no symbolic links.
@@ -185,13 +240,7 @@ func (pfs *T) Base(name string) string {
 
 // IsPermissionError implements file.FS.
 func (pfs *T) IsPermissionError(err error) bool {
-	if errors.Is(err, fs.ErrPermission) {
-		return true
-	}
-	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
-		return apiErr.ErrorCode() == "AccessDeniedException"
-	}
-	return false
+	return errors.Is(err, fs.ErrPermission) || awsutil.IsAccessDenied(err)
 }
 
 // IsNotExist implements file.FS.
@@ -223,20 +272,38 @@ func (p paramValue) info() file.Info {
 	return file.NewInfo(path.Base(p.name), int64(len(p.value)), 0o444, p.modified, nil)
 }
 
+// get returns the parameter for name, from the cache if enabled and
+// present, otherwise via GetParameter, combining concurrent requests for
+// the same name into a single call.
 func (pfs *T) get(ctx context.Context, op, name string) (paramValue, error) {
 	pname := ParameterName(name)
 	if pname == "" {
 		return paramValue{}, &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
+	if p, ok := pfs.cached(pname); ok {
+		return p, nil
+	}
+	v, err, _ := pfs.sf.Do(ctx, pname, func() (any, error) {
+		return pfs.fetch(ctx, pname)
+	})
+	if err != nil {
+		return paramValue{}, &fs.PathError{Op: op, Path: name, Err: err}
+	}
+	p := v.(paramValue)
+	pfs.store(pname, p)
+	return p, nil
+}
+
+func (pfs *T) fetch(ctx context.Context, pname string) (paramValue, error) {
 	out, err := pfs.client.GetParameter(ctx, &ssm.GetParameterInput{
 		Name:           aws.String(pname),
 		WithDecryption: aws.Bool(pfs.options.withDecryption),
 	})
 	if err != nil {
-		return paramValue{}, &fs.PathError{Op: op, Path: name, Err: translateError(err)}
+		return paramValue{}, translateError(err)
 	}
 	if out.Parameter == nil {
-		return paramValue{}, &fs.PathError{Op: op, Path: name, Err: fmt.Errorf("no parameter returned: %w", fs.ErrNotExist)}
+		return paramValue{}, fmt.Errorf("no parameter returned: %w", fs.ErrNotExist)
 	}
 	return paramValue{
 		name:     aws.ToString(out.Parameter.Name),
@@ -245,18 +312,46 @@ func (pfs *T) get(ctx context.Context, op, name string) (paramValue, error) {
 	}, nil
 }
 
+func (pfs *T) cached(pname string) (paramValue, bool) {
+	if pfs.cache == nil {
+		return paramValue{}, false
+	}
+	pfs.mu.Lock()
+	defer pfs.mu.Unlock()
+	c, ok := pfs.cache[pname]
+	if !ok || !time.Now().Before(c.expires) {
+		return paramValue{}, false
+	}
+	return c.value, true
+}
+
+func (pfs *T) store(pname string, p paramValue) {
+	if pfs.cache == nil {
+		return
+	}
+	now := time.Now()
+	pfs.mu.Lock()
+	defer pfs.mu.Unlock()
+	for k, c := range pfs.cache {
+		if !now.Before(c.expires) {
+			delete(pfs.cache, k)
+		}
+	}
+	pfs.cache[pname] = cachedValue{value: p, expires: now.Add(pfs.options.cacheTTL)}
+}
+
 // translateError wraps Parameter Store errors so that they can be tested
 // for using errors.Is with fs.ErrNotExist and fs.ErrPermission, while
 // retaining the original error.
 func translateError(err error) error {
 	if _, ok := errors.AsType[*types.ParameterNotFound](err); ok {
-		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+		return awsutil.WrapFSError(fs.ErrNotExist, err)
 	}
 	if _, ok := errors.AsType[*types.ParameterVersionNotFound](err); ok {
-		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+		return awsutil.WrapFSError(fs.ErrNotExist, err)
 	}
-	if apiErr, ok := errors.AsType[smithy.APIError](err); ok && apiErr.ErrorCode() == "AccessDeniedException" {
-		return fmt.Errorf("%w: %w", fs.ErrPermission, err)
+	if awsutil.IsAccessDenied(err) {
+		return awsutil.WrapFSError(fs.ErrPermission, err)
 	}
 	return err
 }
