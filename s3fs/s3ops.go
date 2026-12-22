@@ -61,7 +61,7 @@ func objectHead(ctx context.Context, client Client, bucket, key, delim, owner st
 	xattr.owner = owner
 	xattr.obj = head
 	info := file.NewInfo(
-		cloudpath.Base("s3://", delim[0], key),
+		cloudpath.BaseRaw("s3://", delim[0], key),
 		aws.ToInt64(head.ContentLength),
 		mode,
 		aws.ToTime(head.LastModified),
@@ -98,7 +98,7 @@ func prefixFileInfo(key string, delim byte, owner string) file.Info {
 	}
 	var xattr s3xattr
 	xattr.owner = owner
-	name := cloudpath.Base("s3://", delim, key) + string(delim)
+	name := cloudpath.BaseRaw("s3://", delim, key) + string(delim)
 	return file.NewInfo(name, 0, fs.ModeDir, time.Time{}, xattr)
 }
 
