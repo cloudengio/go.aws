@@ -187,7 +187,7 @@ func (s3fs *T) Lstat(ctx context.Context, path string) (file.Info, error) {
 // or starting with / (or the currently configured delimiter)
 // will not
 func (s3fs *T) Join(components ...string) string {
-	return cloudpath.Join(s3fs.options.delimiter, components)
+	return cloudpath.JoinRaw(s3fs.options.delimiter, components...)
 }
 
 func (s3fs *T) Base(p string) string {

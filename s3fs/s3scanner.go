@@ -182,7 +182,7 @@ func convertListObjectsOutput(lo *s3.ListObjectsV2Output, delim byte) []filewalk
 	}
 	entries := make([]filewalk.Entry, ne)
 	for i, c := range lo.Contents {
-		entries[i].Name = cloudpath.Base("s3://", delim, aws.ToString(c.Key))
+		entries[i].Name = cloudpath.BaseRaw("s3://", delim, aws.ToString(c.Key))
 		entries[i].Type = fs.FileMode(0)
 	}
 	n := len(lo.Contents)
@@ -191,7 +191,7 @@ func convertListObjectsOutput(lo *s3.ListObjectsV2Output, delim byte) []filewalk
 		// for s3://a/b/ want b/.
 		pref := aws.ToString(p.Prefix)
 		pref = pref[:len(pref)-1]
-		entries[n+i].Name = cloudpath.Base("s3://", delim, pref) + string(delim)
+		entries[n+i].Name = cloudpath.BaseRaw("s3://", delim, pref) + string(delim)
 		entries[n+i].Type = fs.ModeDir
 	}
 	return entries

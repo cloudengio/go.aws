@@ -32,5 +32,9 @@ go.work.sum
 # .idea/
 # .vscode/
 
+code_review.md
+go.aws.code-workspace
 .claude
 .agents
+
+.gograph/
